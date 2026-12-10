@@ -476,7 +476,8 @@ const kunciNama = n => n.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/)
   .filter(w => w && !['PT', 'CV', 'TBK', 'PERSERO', 'SE', 'UD'].includes(w)).join(' ')
 // Kelompok per nama → [{ nama, rows, total }], urut total terbesar. Nama yang terpotong (kunci awalan dari nama lain,
 // minimal 6 huruf, mis. "ELKASAAS WISATA TIMU") digabung ke nama lengkapnya; nama tampil = bentuk terpanjang.
-export function kelompokNama(rows) {
+// `mirip` (khusus Excel): kunci yang hanya beda satu huruf (salah ketik, minimal 8 huruf) juga digabung.
+export function kelompokNama(rows, { mirip = false } = {}) {
   const per = new Map()
   for (const r of rows || []) {
     const nama = namaPihak(r.ket), k = kunciNama(nama) || nama
@@ -494,7 +495,25 @@ export function kelompokNama(rows) {
     a.rows.push(...b.rows); a.total += b.total
     per.delete(pendek)
   }
+  if (mirip) {
+    const ks = [...per.keys()]
+    for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
+      const x = ks[i], y = ks[j]
+      if (!per.has(x) || !per.has(y) || Math.min(x.length, y.length) < 8 || !bedaSatu(x, y)) continue
+      const [a, b] = per.get(x).total >= per.get(y).total ? [x, y] : [y, x]
+      per.get(a).rows.push(...per.get(b).rows); per.get(a).total += per.get(b).total
+      per.delete(b)
+    }
+  }
   return [...per.values()].sort((a, b) => b.total - a.total || a.nama.localeCompare(b.nama))
+}
+
+// Dua teks sama kecuali satu huruf diganti, disisipkan, atau dihapus.
+function bedaSatu(a, b) {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return a.slice(i + (a.length >= b.length ? 1 : 0)) === b.slice(i + (b.length >= a.length ? 1 : 0))
 }
 
 // Bank lawan transaksi bila disebut di keterangan (mis. "BI-FAST ... BANK BRI"), selain bank rekening.
@@ -714,11 +733,23 @@ export function barisExcel(bagian, { berkas = [], dibuat = new Date(), opsi = {}
       const judul = banks.length > 1 ? [[{ v: labelAkun(rows[0]), s: 1 }]] : []
       const a = judul.length + 2
       const baris = [...judul, [{ v: 'Tanggal', s: 1 }, { v: 'Remark', s: 1 }, { v: kol, s: 1 }, { v: 'Kategori', s: 1 }, { v: 'Nama', s: 1 }]]
-      for (const r of rows) {
+      const isi = r => {
         const serial = serialExcel(r.tgl)
-        baris.push([serial != null ? { v: serial, s: 2 } : r.tgl, remarkSingkat(r.ket), r.nominal, [r.kategori, r.alasan === 'umroh' ? 'umroh' : ''].filter(Boolean).join(', '), r.kelompok ?? namaPihak(r.ket)])
+        return [serial != null ? { v: serial, s: 2 } : r.tgl, remarkSingkat(r.ket), r.nominal, [r.kategori, r.alasan === 'umroh' ? 'umroh' : ''].filter(Boolean).join(', '), r.kelompok ?? namaPihak(r.ket)]
       }
-      baris.push([{ v: 'TOTAL', s: 1 }, { v: `${rows.length} transaksi`, s: 1 }, rows.length ? { rumus: `SUM(C${a}:C${rows.length + a - 1})`, v: rows.reduce((x, r) => x + r.nominal, 0), s: 4 } : { v: 0, s: 4 }, '', ''])
+      if (k === 'hpp') {
+        // HPP: baris dikelompokkan per nama (nama mirip/terpotong jadi satu), urut total terbesar lalu tanggal; kelompok
+        // lebih dari satu transaksi diberi subtotal. TOTAL memakai SUBTOTAL supaya subtotal tidak terhitung dua kali.
+        for (const g of kelompokNama(rows, { mirip: true })) {
+          const awal = baris.length + 1
+          for (const r of [...g.rows].sort((x, y) => tglKunci(x.tgl).localeCompare(tglKunci(y.tgl)))) baris.push(isi({ ...r, kelompok: g.nama }))
+          if (g.rows.length > 1) baris.push([{ v: 'Total', s: 1 }, '', { rumus: `SUBTOTAL(9,C${awal}:C${baris.length})`, v: g.total, s: 4 }, '', ''])
+        }
+        baris.push([{ v: 'TOTAL', s: 1 }, { v: `${rows.length} transaksi`, s: 1 }, rows.length ? { rumus: `SUBTOTAL(9,C${a}:C${baris.length})`, v: rows.reduce((x, r) => x + r.nominal, 0), s: 4 } : { v: 0, s: 4 }, '', ''])
+      } else {
+        for (const r of rows) baris.push(isi(r))
+        baris.push([{ v: 'TOTAL', s: 1 }, { v: `${rows.length} transaksi`, s: 1 }, rows.length ? { rumus: `SUM(C${a}:C${rows.length + a - 1})`, v: rows.reduce((x, r) => x + r.nominal, 0), s: 4 } : { v: 0, s: 4 }, '', ''])
+      }
       const lr = Math.min(100, Math.max(12, ...rows.map(r => remarkSingkat(r.ket).length)))
       lembar.push({ nama: namaLembar, baris, lebar: [12, lr, 18, 14, 32], beku: judul.length + 1 })
     }
