@@ -490,6 +490,24 @@ function pakaiFormatPratinjau() {
   }
   tutupPratinjau()
 }
+async function geserGayaPratinjauPos(delta) {
+  if (!pratinjauPos.value || pratinjauSibuk.value) return
+  const p = pratinjauPos.value
+  const kat = p.katGaya || 'operasional'
+  const opsi = daftarOpsiGayaPos(kat)
+  const curVal = gayaPerPos[kat] || opsi[0].val
+  const idx = Math.max(0, opsi.findIndex(o => o.val === curVal))
+  const next = opsi[(idx + delta + opsi.length) % opsi.length]
+  gayaPerPos[kat] = next.val
+  simpanGayaKapAktif()
+  const posTerbaru = posList.value.find(x => x.nama === p.nama) || p
+  pratinjauPos.value = posTerbaru
+  const daftar = modeCakupan.value === '100' ? posTerbaru.semua : posTerbaru.terpilih
+  if (!daftar.length) return
+  pratinjauPdfBytes = buatPdfPosEfektif(posTerbaru, daftar)
+  await renderHalamanPratinjau(Math.min(pratinjauHal.value, daftar.length))
+}
+
 function geserFormatPratinjau(delta) {
   if (!pratinjauFmt.value || pratinjauSibuk.value) return
   const idx = FORMAT_BEBAN.findIndex(f => f.id === pratinjauFmt.value.id)
@@ -1615,9 +1633,11 @@ defineExpose({
             <button type="button" class="btn kecil-btn" :disabled="pratinjauSibuk" title="Gaya berikutnya (→)" @click="geserPratinjauInv(1)">›</button>
             <span class="kap-tag">{{ pratinjauInvFmt.kapAcuan }}</span>
           </div>
-          <div v-else-if="pratinjauPos">
+          <div v-else-if="pratinjauPos" class="baris-aksi">
             <b>{{ pratinjauPos.nama }}</b>
-            <span class="kap-tag" style="margin-left:6px">{{ formatAktif.nama }}</span>
+            <button type="button" class="btn kecil-btn" :disabled="pratinjauSibuk" title="Gaya sebelumnya" @click="geserGayaPratinjauPos(-1)">‹</button>
+            <span class="kap-tag">{{ labelOpsiPos(pratinjauPos.katGaya, gayaPerPos[pratinjauPos.katGaya]) }}</span>
+            <button type="button" class="btn kecil-btn" :disabled="pratinjauSibuk" title="Gaya berikutnya" @click="geserGayaPratinjauPos(1)">›</button>
           </div>
           <button type="button" class="btn kecil-btn" @click="tutupPratinjau" aria-label="Tutup">×</button>
         </div>
